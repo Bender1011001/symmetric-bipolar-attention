@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 410" width="940" height="410" role="img">
+<title>Exact copies at five training checkpoints</title>
+<rect width="940" height="410" rx="18" fill="#f6f9fb"/>
+<g font-family="Arial, sans-serif" font-size="17" fill="#142f43">
+<text x="35" y="43" font-weight="bold" font-size="24">All eight predictions correct</text>
+<text x="35" y="71">8 seeds  ×  256 held-out strings per seed</text>
+<text x="614" y="47" fill="#12589a" font-weight="bold">●  Softmax</text>
+<text x="781" y="47" fill="#b33f12" font-weight="bold">◆  SBA</text>
+<text x="76" y="322" text-anchor="end">0%</text>
+<path d="M91 316H890" stroke="#ccd8e2"/>
+<text x="76" y="269.5" text-anchor="end">25%</text>
+<path d="M91 263.5H890" stroke="#ccd8e2"/>
+<text x="76" y="217" text-anchor="end">50%</text>
+<path d="M91 211H890" stroke="#ccd8e2"/>
+<text x="76" y="164.5" text-anchor="end">75%</text>
+<path d="M91 158.5H890" stroke="#ccd8e2"/>
+<text x="76" y="112" text-anchor="end">100%</text>
+<path d="M91 106H890" stroke="#ccd8e2"/>
+<text x="102" y="349" text-anchor="middle">0</text>
+<text x="198" y="349" text-anchor="middle">32</text>
+<text x="294" y="349" text-anchor="middle">64</text>
+<text x="486" y="349" text-anchor="middle">128</text>
+<text x="870" y="349" text-anchor="middle">256</text>
+<text x="486" y="387" text-anchor="middle">Optimizer steps</text>
+<polyline points="102,316.00 198,316.00 294,110.82 486,106.00 870,106.00" fill="none" stroke="#12589a" stroke-width="3.5"/>
+<circle cx="102" cy="316.00" r="8" fill="#12589a"/>
+<circle cx="198" cy="316.00" r="8" fill="#12589a"/>
+<circle cx="294" cy="110.82" r="8" fill="#12589a"/>
+<circle cx="486" cy="106.00" r="8" fill="#12589a"/>
+<circle cx="870" cy="106.00" r="8" fill="#12589a"/>
+<text x="315" y="139.82" fill="#12589a" font-weight="bold">97.7%</text>
+<polyline points="102,316.00 198,316.00 294,307.39 486,143.12 870,106.00" fill="none" stroke="#b33f12" stroke-width="3.5" stroke-dasharray="10 5"/>
+<path d="M102 310.00l6 6 -6 6 -6 -6Z" fill="#b33f12" stroke="white"/>
+<path d="M198 310.00l6 6 -6 6 -6 -6Z" fill="#b33f12" stroke="white"/>
+<path d="M294 301.39l6 6 -6 6 -6 -6Z" fill="#b33f12" stroke="white"/>
+<path d="M486 137.12l6 6 -6 6 -6 -6Z" fill="#b33f12" stroke="white"/>
+<path d="M870 100.00l6 6 -6 6 -6 -6Z" fill="#b33f12" stroke="white"/>
+<text x="315" y="318.39" fill="#b33f12" font-weight="bold">4.1%</text>
+</g>
+</svg>

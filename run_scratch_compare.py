@@ -19,6 +19,7 @@ if __package__ is None or __package__ == "":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from artifacts import git_revision, utc_now, write_json
+from cache_layout import mask_for_chunk, positions_for_chunk
 
 
 BYTE_VOCAB_SIZE = 257
@@ -184,11 +185,18 @@ class CausalSelfAttention(nn.Module):
         else:
             present_key_value = None
 
+        # Query i follows all cached keys and the first i keys of this chunk.
+        # PyTorch's non-square is_causal mask starts at the upper left instead.
+        prefix = 0 if past_key_value is None else past_key_value[0].size(-2)
+        mask = mask_for_chunk(self.causal_mask, prefix, seq_len)
+
         if self.attention == "softmax":
-            if seq_len == 1 and past_key_value is not None:
-                y = F.scaled_dot_product_attention(q, k, v, attn_mask=None, dropout_p=0.0, is_causal=False)
-            else:
-                y = F.scaled_dot_product_attention(q, k, v, attn_mask=None, dropout_p=0.0, is_causal=True)
+            y = F.scaled_dot_product_attention(
+                q, k, v,
+                attn_mask=mask if prefix and seq_len > 1 else None,
+                dropout_p=0.0,
+                is_causal=not prefix,
+            )
         elif self.attention == "diff_sba":
             if self.sba_impl == "sdpa":
                 q = torch.cat([q1, q2], dim=-1)
@@ -204,7 +212,6 @@ class CausalSelfAttention(nn.Module):
                 if seq_len == 1 and past_key_value is not None:
                     combined_mask_concat = None
                 else:
-                    mask = self.causal_mask[:, :, :seq_len, :seq_len]
                     combined_mask_concat = torch.cat([mask, mask, mask, mask], dim=-1)
                 y = F.scaled_dot_product_attention(
                     q_scaled, k_concat, v_concat, attn_mask=combined_mask_concat, dropout_p=0.0, is_causal=False
@@ -216,7 +223,6 @@ class CausalSelfAttention(nn.Module):
                 if seq_len == 1 and past_key_value is not None:
                     weights = diff_sba_weights(logits1, logits2, lamb, causal_mask=None)
                 else:
-                    mask = self.causal_mask[:, :, :seq_len, :seq_len]
                     weights = diff_sba_weights(logits1, logits2, lamb, mask)
                 y = torch.matmul(weights, v)
         elif self.sba_impl == "sdpa":
@@ -233,7 +239,6 @@ class CausalSelfAttention(nn.Module):
                 )
             else:
                 # Supply a standard tril causal mask interleaved to shape [T, 2T]
-                mask = self.causal_mask[:, :, :seq_len, :seq_len]
                 combined_mask_dbl = mask.repeat_interleave(2, dim=-1)
                 y = F.scaled_dot_product_attention(
                     q, k_dbl, v_dbl, attn_mask=combined_mask_dbl, dropout_p=0.0, is_causal=False
@@ -243,7 +248,6 @@ class CausalSelfAttention(nn.Module):
             if seq_len == 1 and past_key_value is not None:
                 weights = sba_weights(logits, causal_mask=None)
             else:
-                mask = self.causal_mask[:, :, :seq_len, :seq_len]
                 weights = sba_weights(logits, mask)
             y = torch.matmul(weights, v)
 
@@ -281,7 +285,7 @@ class Block(nn.Module):
             x = x + self.mlp(self.norm_2(x))
             return x, present_kv
         else:
-            x = x + self.attn(self.norm_1(x))
+            x = x + self.attn(self.norm_1(x), past_key_value=past_key_value)
             return x + self.mlp(self.norm_2(x))
 
 
@@ -315,15 +319,9 @@ class ScratchLM(nn.Module):
         use_cache: bool = False,
         position_ids: torch.Tensor | None = None,
     ):
-        batch, seq_len = input_ids.shape
-        if position_ids is not None:
-            positions = position_ids
-        elif past_key_values is not None:
-            T = past_key_values[0][0].shape[-2]
-            positions = torch.tensor([[T]], device=input_ids.device)
-        else:
-            positions = torch.arange(seq_len, device=input_ids.device).unsqueeze(0).expand(batch, -1)
-
+        positions = positions_for_chunk(
+            input_ids, past_key_values, len(self.blocks), self.config.block_size, position_ids
+        )
         x = self.token_emb(input_ids) + self.pos_emb(positions)
         
         present_key_values = [] if use_cache else None
@@ -333,7 +331,7 @@ class ScratchLM(nn.Module):
                 x, present_kv = block(x, past_key_value=layer_past, use_cache=True)
                 present_key_values.append(present_kv)
             else:
-                x = block(x)
+                x = block(x, past_key_value=layer_past)
 
         logits = self.lm_head(self.norm(x))
         loss = None

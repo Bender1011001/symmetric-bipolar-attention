@@ -13,13 +13,13 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
-from transformers import AutoTokenizer
 
 if __package__ is None or __package__ == "":
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from artifacts import git_revision, utc_now, write_json
+from cache_layout import mask_for_chunk, positions_for_chunk
 from data import build_dataloaders
 
 SBAImpl = Literal["eager", "sdpa"]
@@ -184,24 +184,22 @@ class CausalSelfAttention(nn.Module):
         else:
             present_key_value = None
 
-        if seq_len == 1 and past_key_value is not None:
-            if attention_mask is not None:
-                combined_mask = attention_mask.to(dtype=torch.bool).view(batch, 1, 1, k.shape[-2])
-            else:
-                combined_mask = None
-        else:
-            causal = self.causal_mask[:, :, :seq_len, :seq_len]
-            if attention_mask is not None:
-                attn_mask_bool = attention_mask.to(dtype=torch.bool).view(batch, 1, 1, seq_len)
-                combined_mask = causal & attn_mask_bool
-            else:
-                combined_mask = causal
+        prefix = 0 if past_key_value is None else past_key_value[0].size(-2)
+        combined_mask = mask_for_chunk(self.causal_mask, prefix, seq_len)
+        if attention_mask is not None:
+            total = prefix + seq_len
+            if attention_mask.shape != (batch, total):
+                raise ValueError(f"attention_mask must cover cached and new keys: expected ({batch}, {total})")
+            keep = attention_mask.to(device=x.device, dtype=torch.bool)
+            combined_mask = combined_mask & keep[:, None, None, :]
+        elif prefix and seq_len == 1:
+            combined_mask = None
 
         if self.attention == "softmax":
             y = F.scaled_dot_product_attention(q, k, v, attn_mask=combined_mask, dropout_p=0.0, is_causal=False)
         elif self.attention == "diff_sba":
             if self.sba_impl == "sdpa":
-                # Zero-Overhead, FlashAttention (SDPA) formulation for Diff-SBA
+                # SDPA formulation for Diff-SBA with four key groups
                 q = torch.cat([q1, q2], dim=-1)
                 q_scaled = q * math.sqrt(2.0)
                 zeros_d = torch.zeros_like(k1)
@@ -284,7 +282,7 @@ class Block(nn.Module):
             x = x + self.mlp(self.norm_2(x))
             return x, present_kv
         else:
-            x = x + self.attn(self.norm_1(x), attention_mask=attention_mask)
+            x = x + self.attn(self.norm_1(x), attention_mask=attention_mask, past_key_value=past_key_value)
             return x + self.mlp(self.norm_2(x))
 
 
@@ -317,15 +315,9 @@ class ScratchLM(nn.Module):
         use_cache: bool = False,
         position_ids: torch.Tensor | None = None,
     ):
-        batch, seq_len = input_ids.shape
-        if position_ids is not None:
-            positions = position_ids
-        elif past_key_values is not None:
-            T = past_key_values[0][0].shape[-2]
-            positions = torch.tensor([[T]], device=input_ids.device)
-        else:
-            positions = torch.arange(seq_len, device=input_ids.device).unsqueeze(0).expand(batch, -1)
-
+        positions = positions_for_chunk(
+            input_ids, past_key_values, len(self.blocks), self.config.block_size, position_ids
+        )
         x = self.token_emb(input_ids) + self.pos_emb(positions)
         
         present_key_values = [] if use_cache else None
@@ -337,7 +329,7 @@ class ScratchLM(nn.Module):
                 )
                 present_key_values.append(present_kv)
             else:
-                x = block(x, attention_mask=attention_mask)
+                x = block(x, attention_mask=attention_mask, past_key_value=layer_past)
 
         logits = self.lm_head(self.norm(x))
         loss = None
@@ -617,7 +609,8 @@ def main() -> None:
     torch.set_float32_matmul_precision("high")
     amp_dtype = torch.bfloat16 if args.dtype in {"auto", "bf16"} and torch.cuda.is_bf16_supported() else torch.float16
 
-    # Load tokenizer
+    from transformers import AutoTokenizer
+
     tokenizer = AutoTokenizer.from_pretrained("gpt2")
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
